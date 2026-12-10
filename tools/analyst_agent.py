@@ -12,6 +12,7 @@ load_dotenv()
 from tools.analysis_history import get_comparison_insights, save_monthly_analysis
 from tools.balance_tracker import update_balance
 from tools.month_totals import compute_month_totals, split_month, net_spending_by
+from tools.translations import cat_display, sub_display
 from tools.insight_context import build_insight_context, format_context_he, load_ledger
 
 class FinancialAnalystAgent:
@@ -81,12 +82,12 @@ class FinancialAnalystAgent:
         expense_details = "**פירוט הוצאות שוטפות לפי קטגוריה:**\n"
         for category, amount in expenses_by_category.items():
             if amount > 0:
-                expense_details += f"- {category}: ₪{amount:,.2f}\n"
+                expense_details += f"- {cat_display(category, 'he')}: ₪{amount:,.2f}\n"
         
         expense_details += "\n**תתי-קטגוריות בולטות בהוצאות:**\n"
         for subcategory, amount in top_subcategories.items():
             if amount > 0:
-                expense_details += f"- {subcategory}: ₪{amount:,.2f}\n"
+                expense_details += f"- {sub_display(subcategory, 'he')}: ₪{amount:,.2f}\n"
         
         expense_details += investments_breakdown
         
@@ -154,6 +155,9 @@ class FinancialAnalystAgent:
 - השתמש רק במספרים שבנתונים. מותר לחבר, לחסר ולחשב אחוזים מהם, ואסור להמציא מספרים.
 - כל תובנה חייבת לכלול: מה קרה (עם ₪), לעומת מה (ממוצע/חודש קודם), הסבר אפשרי (סמן "השערה" אם זה ניחוש), ופעולה קונקרטית עם הערכת חיסכון ב-₪.
 - העדף שינויים חריגים (⚑), בתי עסק חדשים וחיובים קבועים שהשתנו על פני חזרה על סכומי קטגוריות.
+- הסבר שינוי בקטגוריה רק באמצעות בתי העסק שמופיעים אצלה ("החודש בעיקר: ..."). לעולם אל תייחס לקטגוריה בית עסק שמסומן בקטגוריה אחרת [בסוגריים המרובעים].
+- הצע "חיסכון אפשרי" רק להוצאה שעלתה או שאפשר לצמצם. על הוצאה שירדה כתוב שהיא ירדה, בלי סכום חיסכון.
+- השתמש בשמות הקטגוריות בעברית בדיוק כפי שהם מופיעים בנתונים.
 - חיובים חד-פעמיים גדולים: ציין אותם בנפרד כדי שלא יעוותו את התמונה השוטפת.
 - חיוב קבוע שלא הופיע הוא קודם כל סימן לנתונים חסרים (קובץ כרטיס חסר או חלקי), לא חיסכון. אם יש ⚠️ על כרטיס, פתח בזה והמלץ להשלים את הקובץ לפני שמסיקים מסקנות.
 - "חיסכון נטו" = הכנסות פחות הוצאות מחיה. השקעות הן סעיף נפרד ולא הוצאה.
@@ -164,8 +168,8 @@ class FinancialAnalystAgent:
 מבנה התשובה:
 ## השורה התחתונה
 2-3 משפטים: איך היה החודש לעומת הרגיל, ומה הדבר האחד הכי חשוב.
-## 3-5 תובנות
-כל אחת: כותרת מודגשת, 2-4 שורות לפי הכללים.
+## תובנות
+3 עד 5 תובנות. כל אחת: כותרת מודגשת, 2-4 שורות לפי הכללים.
 ## חיובים קבועים ומנויים
 מה השתנה, מה חסר, מה כדאי לבדוק.
 ## יעד לחודש הבא

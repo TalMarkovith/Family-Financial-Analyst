@@ -15,6 +15,7 @@ import re
 import pandas as pd
 
 from tools.month_totals import split_month, net_spending_by
+from tools.translations import cat_display
 
 LEDGER_FILE = "data/processed/historical_ledger.csv"
 BASELINE_MONTHS = 3
@@ -45,30 +46,45 @@ _BANK_WORDS = {'הע', 'העב', 'העברה', 'הוק', 'הו', 'ק', 'לסני
 _MIN_MATCH_LEN = 5  # a shorter key is too generic to merge on containment
 
 
+def merchant_words(desc) -> list:
+    """Words of a description without digits, punctuation or bank wording."""
+    text = re.sub(r'[\W\d_]+', ' ', str(desc).lower())
+    return [t for t in text.split() if t not in _BANK_WORDS]
+
+
 def merchant_key(desc) -> str:
     """Letters-only key with digits, punctuation and bank wording removed."""
-    text = re.sub(r'[\W\d_]+', ' ', str(desc).lower())
-    return ''.join(t for t in text.split() if t not in _BANK_WORDS)
+    return ''.join(merchant_words(desc))
+
+
+def _same_merchant(key, words, group) -> bool:
+    gkey, gwords = group[0], group[2]
+    if len(key) >= _MIN_MATCH_LEN and len(gkey) >= _MIN_MATCH_LEN and (key in gkey or gkey in key):
+        return True
+    # "ויקטורי אינטרנט" and "ויקטורי רשת אינטרנט": every word of the shorter
+    # name is in the longer one. Two words at least, so a lone brand word
+    # ("סופר") never merges different shops.
+    small, big = (words, gwords) if len(words) <= len(gwords) else (gwords, words)
+    return len(small) >= 2 and small <= big
 
 
 def _canonical_names(current: pd.Series, baseline: pd.Series) -> dict:
     """Map each description to one display name per merchant.
 
     Two descriptions are the same merchant when one key contains the other
-    (both long enough). The display name is the description as it appears
+    (both long enough), or every word of one is in the other (two words at least). The display name is the description as it appears
     this month when possible, otherwise the latest baseline spelling.
     """
-    groups = []  # [key, display]
+    groups = []  # [key, display, words]
     mapping = {}
     for desc in list(baseline.astype(str)) + list(current.astype(str)):
         if desc in mapping:
             continue
-        key = merchant_key(desc)
-        match = None
-        if len(key) >= _MIN_MATCH_LEN:
-            match = next((g for g in groups if len(g[0]) >= _MIN_MATCH_LEN and (key in g[0] or g[0] in key)), None)
+        words = set(merchant_words(desc))
+        key = ''.join(merchant_words(desc))
+        match = next((g for g in groups if _same_merchant(key, words, g)), None)
         if match is None:
-            match = [key or desc, desc.strip()]
+            match = [key or desc, desc.strip(), words]
             groups.append(match)
         mapping[desc] = match
     for desc in current.astype(str):  # prefer this month's spelling
@@ -122,10 +138,11 @@ def build_insight_context(current_df: pd.DataFrame, history_df: pd.DataFrame, mo
     ]
 
     # Top merchants (net, with visit count)
-    merch = spending.groupby('Merchant').agg(net=('Amount', lambda s: -s.sum()), visits=('Amount', 'size'))
+    merch = spending.groupby('Merchant').agg(net=('Amount', lambda s: -s.sum()), visits=('Amount', 'size'),
+                                             category=('Category', lambda s: s.mode().iat[0] if len(s.mode()) else ''))
     merch = merch[merch['net'] > 0].sort_values('net', ascending=False).head(12)
     ctx['top_merchants'] = [
-        {'merchant': m, 'amount': round(r.net, 2), 'visits': int(r.visits),
+        {'merchant': m, 'amount': round(r.net, 2), 'visits': int(r.visits), 'category': r.category,
          'share_pct': round(r.net / total * 100, 1) if total > 0 else 0.0}
         for m, r in merch.iterrows()
     ]
@@ -151,17 +168,23 @@ def build_insight_context(current_df: pd.DataFrame, history_df: pd.DataFrame, mo
         diff = cur - avg
         pct = (diff / avg * 100) if avg > 0 else None
         notable = abs(diff) >= NOTABLE_ILS and (pct is None or abs(pct) >= NOTABLE_PCT)
+        # The merchants that actually make up this category this month, so a
+        # change is explained by its own merchants, not by a guess.
+        in_cat = spending[spending['Category'] == cat].groupby('Merchant')['Amount'].sum()
+        drivers = [(m, round(float(-v), 2)) for m, v in in_cat.sort_values().items() if v < 0][:3]
         rows.append({'category': cat, 'current': round(cur, 2), 'baseline_avg': round(avg, 2),
                      'diff': round(diff, 2), 'pct': None if pct is None else round(pct, 1),
-                     'notable': notable})
+                     'notable': notable, 'drivers': drivers})
     ctx['category_vs_baseline'] = sorted(rows, key=lambda r: abs(r['diff']), reverse=True)
 
     # New merchants: never seen in the baseline window
     known = set(base['Merchant'])
     all_cur = spending.groupby('Merchant')['Amount'].apply(lambda s: -s.sum())
+    cat_of = spending.groupby('Merchant')['Category'].agg(lambda s: s.mode().iat[0] if len(s.mode()) else '')
     new_list = [(m, v) for m, v in all_cur.items() if m not in known and v >= 100]
     new_list.sort(key=lambda x: -x[1])
-    ctx['new_merchants'] = [{'merchant': m, 'amount': round(float(v), 2)} for m, v in new_list[:8]]
+    ctx['new_merchants'] = [{'merchant': m, 'amount': round(float(v), 2), 'category': cat_of.get(m, '')}
+                            for m, v in new_list[:8]]
 
     # Recurring charges: merchants charged in every baseline month
     base_p = _with_period(base)
@@ -189,6 +212,11 @@ def build_insight_context(current_df: pd.DataFrame, history_df: pd.DataFrame, mo
     return ctx
 
 
+def _he(category) -> str:
+    """Hebrew label for a category key, so the story never shows internal codes."""
+    return cat_display(str(category), 'he') if category else ''
+
+
 def missing_by_card(ctx: dict, min_count: int = 2):
     """(owner, source, count) for cards where several recurring charges are missing."""
     counts = {}
@@ -209,8 +237,11 @@ def format_context_he(ctx: dict) -> str:
         for r in ctx['category_vs_baseline']:
             pct = f"{r['pct']:+.0f}%" if r['pct'] is not None else "חדש"
             flag = " ⚑" if r['notable'] else ""
-            out.append(f"- {r['category']}: ₪{r['current']:,.0f} (ממוצע ₪{r['baseline_avg']:,.0f}, "
-                       f"הפרש ₪{r['diff']:+,.0f}, {pct}){flag}")
+            line = (f"- {_he(r['category'])}: ₪{r['current']:,.0f} (ממוצע ₪{r['baseline_avg']:,.0f}, "
+                    f"הפרש ₪{r['diff']:+,.0f}, {pct}){flag}")
+            if r.get('drivers'):
+                line += " — החודש בעיקר: " + ", ".join(f"{m} ₪{v:,.0f}" for m, v in r['drivers'])
+            out.append(line)
         out.append("(⚑ = שינוי מהותי: לפחות ₪300 וגם 25%)")
     else:
         out.append("\nאין היסטוריה להשוואה לפי קטגוריה.")
@@ -218,17 +249,18 @@ def format_context_he(ctx: dict) -> str:
     if ctx['top_merchants']:
         out.append("\n**בתי עסק מובילים (נטו):**")
         for r in ctx['top_merchants']:
-            out.append(f"- {r['merchant']}: ₪{r['amount']:,.0f} ({r['visits']} חיובים, {r['share_pct']}% מההוצאות)")
+            out.append(f"- {r['merchant']} [{_he(r.get('category', ''))}]: ₪{r['amount']:,.0f} "
+                       f"({r['visits']} חיובים, {r['share_pct']}% מההוצאות)")
 
     if ctx['largest_charges']:
         out.append("\n**החיובים הבודדים הגדולים:**")
         for r in ctx['largest_charges']:
-            out.append(f"- {r['date']} {r['merchant']} ({r['category']}): ₪{r['amount']:,.0f}")
+            out.append(f"- {r['date']} {r['merchant']} [{_he(r['category'])}]: ₪{r['amount']:,.0f}")
 
     if ctx['new_merchants']:
         out.append("\n**בתי עסק חדשים (לא הופיעו בחודשי הבסיס):**")
         for r in ctx['new_merchants']:
-            out.append(f"- {r['merchant']}: ₪{r['amount']:,.0f}")
+            out.append(f"- {r['merchant']} [{_he(r.get('category', ''))}]: ₪{r['amount']:,.0f}")
 
     if ctx['recurring_changes']:
         status = {'up': 'עלה', 'down': 'ירד', 'missing': 'לא חויב החודש'}

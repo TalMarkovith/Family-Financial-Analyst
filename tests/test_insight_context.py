@@ -84,3 +84,24 @@ def test_several_missing_charges_on_one_card_warn_of_missing_file():
     ctx = build_insight_context(cur, pd.DataFrame(rows), '2026-11')
     assert missing_by_card(ctx) == [('Reut', 'Max', 2)]
     assert 'כנראה חסר קובץ' in format_context_he(ctx)
+
+
+def test_names_merge_when_all_words_of_one_are_in_the_other():
+    """Nov 2026: 'ויקטורי אינטרנט' and 'ויקטורי רשת אינטרנט' were two merchants,
+    so a normal grocery month read as a ₪895 drop."""
+    from tools.insight_context import _canonical_names
+    names = _canonical_names(pd.Series(['ויקטורי רשת אינטרנט']), pd.Series(['ויקטורי אינטרנט']))
+    assert names['ויקטורי אינטרנט'] == names['ויקטורי רשת אינטרנט']
+    # one shared brand word is not enough
+    names = _canonical_names(pd.Series(['סופר יודה']), pd.Series(['סופר פארם']))
+    assert names['סופר יודה'] != names['סופר פארם']
+
+
+def test_categories_are_hebrew_and_list_their_own_merchants():
+    ctx = build_insight_context(_november(), _history(), '2026-11')
+    text = format_context_he(ctx)
+    assert 'Leisure' not in text.split('בתי עסק מובילים')[0]  # category lines use Hebrew labels
+    home = next(r for r in ctx['category_vs_baseline'] if r['category'] == 'Home')
+    assert home['drivers'] == [('NEW SHOP', 400.0)]
+    food = next(r for r in ctx['category_vs_baseline'] if r['category'] == 'Food')
+    assert [m for m, _ in food['drivers']] == ['SUPER']
