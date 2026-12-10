@@ -15,7 +15,7 @@ from classifier_agent import process_and_classify
 from tools.classify_dataframe import classify_dataframe, save_approved_to_memory
 from tools.analyst_agent import FinancialAnalystAgent
 from tools.month_totals import split_month, INCOME_CATEGORIES
-from tools.editor_state import reset_raw_editor_state
+from tools.editor_state import reset_raw_editor_state, raw_key
 import numpy as np
 from tools.balance_tracker import load_balance, get_avg_savings_rate
 
@@ -869,7 +869,7 @@ if run_button and uploaded_files:
             
             # Phase 4 - Skip LLM for now, let user review first
             my_bar.progress(100, text=t('progress_complete', L))
-            reset_raw_editor_state(st.session_state)  # editor widgets are keyed by row index
+            reset_raw_editor_state(st.session_state)  # new key generation: editor widgets are keyed by row index
             st.session_state['current_df'] = final_classified_df
             st.session_state['history_df'] = full_history_df
             st.session_state['story'] = None  # No story yet - user needs to review and approve first
@@ -966,7 +966,7 @@ if 'dup_txns' in st.session_state and st.session_state['dup_txns']:
             valid_indices = [i for i in indices_to_remove if i in df.index]
             if valid_indices:
                 df = df.drop(index=valid_indices).reset_index(drop=True)
-                reset_raw_editor_state(st.session_state)  # editor widgets are keyed by row index
+                reset_raw_editor_state(st.session_state)  # new key generation: editor widgets are keyed by row index
                 st.session_state['current_df'] = df
                 
                 # Regenerate story with corrected data
@@ -1118,7 +1118,7 @@ if 'pending_reviews' in st.session_state and st.session_state['pending_reviews']
                     mask = df['Description'].str.strip() == entry['merchant_name']
                     df.loc[mask, 'Category'] = entry['category']
                     df.loc[mask, 'Sub_Category'] = entry['sub_category']
-                reset_raw_editor_state(st.session_state)  # editor widgets are keyed by row index
+                reset_raw_editor_state(st.session_state)  # new key generation: editor widgets are keyed by row index
                 st.session_state['current_df'] = df
                 
                 # Regenerate the story with corrected classifications
@@ -1485,7 +1485,7 @@ if 'current_df' in st.session_state:
                 delete_checked = st.checkbox(
                     "del",
                     value=idx in st.session_state.rows_to_delete,
-                    key=f"raw_delete_{idx}",
+                    key=raw_key(st.session_state, "raw_delete_", idx),
                     label_visibility="collapsed"
                 )
                 if delete_checked:
@@ -1514,7 +1514,7 @@ if 'current_df' in st.session_state:
                     "type",
                     type_options,
                     index=type_idx,
-                    key=f"raw_type_{idx}",
+                    key=raw_key(st.session_state, "raw_type_", idx),
                     label_visibility="collapsed",
                 )
             
@@ -1527,13 +1527,13 @@ if 'current_df' in st.session_state:
                     ALL_CATEGORIES,
                     index=cat_idx,
                     format_func=lambda x: cat_display(x, L),
-                    key=f"raw_cat_{idx}",
+                    key=raw_key(st.session_state, "raw_cat_", idx),
                     label_visibility="collapsed",
                 )
             
             # Sub-Category dropdown (depends on selected category)
             with row_cols[6]:
-                selected_cat = st.session_state.get(f"raw_cat_{idx}", current_cat)
+                selected_cat = st.session_state.get(raw_key(st.session_state, "raw_cat_", idx), current_cat)
                 sub_options = TAXONOMY.get(selected_cat, ['Unknown'])
                 current_sub = row['Sub_Category']
                 sub_idx = sub_options.index(current_sub) if current_sub in sub_options else 0
@@ -1542,7 +1542,7 @@ if 'current_df' in st.session_state:
                     sub_options,
                     index=sub_idx,
                     format_func=lambda x: sub_display(x, L),
-                    key=f"raw_sub_{idx}",
+                    key=raw_key(st.session_state, "raw_sub_", idx),
                     label_visibility="collapsed",
                 )
         
@@ -1584,7 +1584,7 @@ if 'current_df' in st.session_state:
                 # Apply type, category, and sub-category changes
                 for idx in df.index:
                     # Type changes (including Don't Count toggle)
-                    new_type = st.session_state.get(f"raw_type_{idx}", '')
+                    new_type = st.session_state.get(raw_key(st.session_state, "raw_type_", idx), '')
                     old_amount = df.at[idx, 'Amount']
                     was_excluded = bool(df.at[idx, 'Excluded'])
                     
@@ -1608,19 +1608,19 @@ if 'current_df' in st.session_state:
                             changes += 1
                     
                     # Category changes
-                    new_cat = st.session_state.get(f"raw_cat_{idx}", '')
+                    new_cat = st.session_state.get(raw_key(st.session_state, "raw_cat_", idx), '')
                     if new_cat and new_cat != df.at[idx, 'Category']:
                         df.at[idx, 'Category'] = new_cat
                         cat_changes += 1
                     
                     # Sub-category changes
-                    new_sub = st.session_state.get(f"raw_sub_{idx}", '')
+                    new_sub = st.session_state.get(raw_key(st.session_state, "raw_sub_", idx), '')
                     if new_sub and new_sub != df.at[idx, 'Sub_Category']:
                         df.at[idx, 'Sub_Category'] = new_sub
                         cat_changes += 1
                 
                 df = df.reset_index(drop=True)
-                reset_raw_editor_state(st.session_state)  # editor widgets are keyed by row index
+                reset_raw_editor_state(st.session_state)  # new key generation: editor widgets are keyed by row index
                 st.session_state['current_df'] = df
                 
                 # Save to history (but don't regenerate story yet)

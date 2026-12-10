@@ -12,6 +12,7 @@ load_dotenv()
 from tools.analysis_history import get_comparison_insights, save_monthly_analysis
 from tools.balance_tracker import update_balance
 from tools.month_totals import compute_month_totals, split_month, net_spending_by
+from tools.insight_context import build_insight_context, format_context_he, load_ledger
 
 class FinancialAnalystAgent:
     def __init__(self):
@@ -20,7 +21,21 @@ class FinancialAnalystAgent:
             api_key=os.getenv("AZURE_OPENAI_API_KEY"),
             api_version=os.getenv("AZURE_OPENAI_API_VERSION")
         )
-        self.deployment_name = os.getenv("AZURE_OPENAI_DEPLOYMENT_NAME")
+        # The analyst can use a stronger deployment than the classifier.
+        self.deployment_name = (os.getenv("AZURE_OPENAI_ANALYST_DEPLOYMENT")
+                                or os.getenv("AZURE_OPENAI_DEPLOYMENT_NAME"))
+
+    def _complete(self, system_prompt: str, user_prompt: str):
+        messages = [{"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt}]
+        try:
+            return self.client.chat.completions.create(
+                model=self.deployment_name, messages=messages, temperature=0.4)
+        except Exception as e:
+            # Reasoning deployments (o-series, gpt-5) reject a custom temperature.
+            if 'temperature' not in str(e):
+                raise
+            return self.client.chat.completions.create(model=self.deployment_name, messages=messages)
 
     def generate_monthly_story(self, current_df: pd.DataFrame, month_year: str = None, lang: str = 'he') -> str:
         """Analyzes the classified dataframe and generates a narrative story."""
@@ -41,11 +56,6 @@ class FinancialAnalystAgent:
         print(f"  Total Income: ₪{income:,.2f}")
         print(f"  Total Expenses: ₪{expenses:,.2f} ({len(expenses_df)} transactions, refunds ₪{totals['refunds']:,.2f} netted)")
         print(f"  Total Investments: ₪{investments:,.2f} ({len(investments_df)} transactions)")
-        if len(investments_df) > 0:
-            print(f"  Investment transactions:")
-            for _, inv in investments_df.iterrows():
-                print(f"    - {inv['Description']}: ₪{abs(inv['Amount']):,.2f}")
-        
         # 4. Net Savings = Income - Expenses (investments are separate, NOT subtracted)
         # Investments are lump-sum transfers to brokerage accounts — they represent
         # wealth allocation, not consumption. The "savings" metric should show
@@ -124,54 +134,57 @@ class FinancialAnalystAgent:
                 'do not congratulate on investing, and never state that any amount was invested (not even ₪0).'
             )
 
-        # 5. Build prompt based on language
-        if lang == 'he':
-            prompt = f"""
-            אתה **האנליסט הפיננסי המשפחתי** של טל ורעות. 
-            שים לב! "חיסכון נטו" מוגדר כפער בין ההכנסות להוצאות המחיה. ההשקעות הן סעיף נפרד וחיובי.
+        # 6. Deeper facts, computed in code (vs baseline, merchants, recurring)
+        try:
+            ctx = build_insight_context(current_df, load_ledger(), month_year) if month_year \
+                else build_insight_context(current_df, pd.DataFrame(), '')
+            deep_facts = format_context_he(ctx)
+        except Exception as e:  # never block the story on the extra context
+            print(f"  ⚠️ insight context failed: {type(e).__name__}")
+            deep_facts = ""
 
-            📊 **תמונת המצב הפיננסית האמיתית{month_context_he}:**
-            - 💰 **הכנסות החודש:** ₪{income:,.2f}
-            - 💸 **הוצאות מחיה שוטפות:** ₪{expenses:,.2f}
-            - 🎯 **חיסכון חודשי נטו (הכנסות פחות הוצאות):** ₪{net_savings:,.2f} ({savings_rate:.1f}% שיעור חיסכון!){invest_line_he}
+        language_rule = (
+            "כתוב בעברית, Markdown נקי, כותרות קצרות ומעט אימוג'ים."
+            if lang == 'he' else
+            "Write in English, clean Markdown, short headings and few emojis. The data below is in Hebrew; translate names as needed."
+        )
+        system_prompt = f"""אתה אנליסט פיננסי משפחתי חד וישיר של טל ורעות. המטרה: לעזור להם להבין לאן הכסף הלך ומה כדאי לשנות, לא להחמיא.
 
-            {expense_details}
-            {comparison_text}
+כללים:
+- השתמש רק במספרים שבנתונים. מותר לחבר, לחסר ולחשב אחוזים מהם, ואסור להמציא מספרים.
+- כל תובנה חייבת לכלול: מה קרה (עם ₪), לעומת מה (ממוצע/חודש קודם), הסבר אפשרי (סמן "השערה" אם זה ניחוש), ופעולה קונקרטית עם הערכת חיסכון ב-₪.
+- העדף שינויים חריגים (⚑), בתי עסק חדשים וחיובים קבועים שהשתנו על פני חזרה על סכומי קטגוריות.
+- חיובים חד-פעמיים גדולים: ציין אותם בנפרד כדי שלא יעוותו את התמונה השוטפת.
+- "חיסכון נטו" = הכנסות פחות הוצאות מחיה. השקעות הן סעיף נפרד ולא הוצאה.
+- אם הנתונים לא מספיקים למסקנה, אמור זאת במשפט אחד.
+- אתה לא יועץ השקעות מורשה: אל תמליץ על מוצרים פיננסיים ספציפיים.
+- {language_rule}
 
-            **הנחיות קריטיות לכתיבת הניתוח:**
-            1. חגוג את החיסכון החודשי! (₪{net_savings:,.2f}). זה מראה שהם חיים הרבה מתחת לרמת ההכנסה שלהם.
-            {invest_guidance_he}
-            4. הצג 5-8 סעיפי הוצאות בולטים.
-            5. כתוב הכל בעברית מימין לשמאל (RTL) בפורמט Markdown נקי ונעים עם אימוג'ים.
-            6. אל תמציא מספרים. השתמש רק בנתונים המדויקים שסיפקתי למעלה.
-            """
-        else:  # English
-            prompt = f"""
-            You are the **Family Financial Analyst** for Tal & Reut.
-            Note: "Net Savings" = Income minus living expenses. Investments are a separate, positive item.
+מבנה התשובה:
+## השורה התחתונה
+2-3 משפטים: איך היה החודש לעומת הרגיל, ומה הדבר האחד הכי חשוב.
+## 3-5 תובנות
+כל אחת: כותרת מודגשת, 2-4 שורות לפי הכללים.
+## חיובים קבועים ומנויים
+מה השתנה, מה חסר, מה כדאי לבדוק.
+## יעד לחודש הבא
+יעד אחד מדיד (קטגוריה + סכום) שנובע מהנתונים.
+"""
+        user_prompt = f"""📊 **נתוני{month_context_he}:**
+- הכנסות: ₪{income:,.2f}
+- הוצאות מחיה נטו (החזרים קוזזו): ₪{expenses:,.2f}
+- חיסכון נטו: ₪{net_savings:,.2f} (שיעור חיסכון {savings_rate:.1f}%){invest_line_he}
 
-            📊 **Financial Snapshot{month_context_en}:**
-            - 💰 **Monthly Income:** ₪{income:,.2f}
-            - 💸 **Living Expenses:** ₪{expenses:,.2f}
-            - 🎯 **Net Monthly Savings (Income minus Expenses):** ₪{net_savings:,.2f} ({savings_rate:.1f}% savings rate!){invest_line_en}
+{expense_details}
+{comparison_text}
 
-            {expense_details}
-            {comparison_text}
+{deep_facts}
 
-            **Critical writing guidelines:**
-            1. Celebrate the monthly savings! (₪{net_savings:,.2f}). This shows they live well below their income level.
-            {invest_guidance_en}
-            4. Highlight 5-8 notable expense categories.
-            5. Write in clean Markdown format with emojis.
-            6. Do NOT invent numbers. Use ONLY the exact data provided above.
-            """
+הנחיה לגבי השקעות: {invest_guidance_he}
+"""
 
         try:
-            response = self.client.chat.completions.create(
-                model=self.deployment_name,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.2 
-            )
+            response = self._complete(system_prompt, user_prompt)
             return response.choices[0].message.content
         except Exception as e:
             return f"⚠️ Could not generate analyst insights: {e}"

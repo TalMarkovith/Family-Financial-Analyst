@@ -54,3 +54,17 @@ def test_reset_after_replacing_the_table_keeps_categories():
     _render_defaults(df, state)
     kept = _apply_category_widgets(df, state)
     assert kept['Category'].tolist() == ['Food_Delivery', 'Transportation']
+
+
+def test_reset_gives_every_widget_a_new_key():
+    """The browser resends a widget's last value for a known key (Nov 2026:
+    the rent row came back ticked for deletion), so keys must change on reset."""
+    from tools.editor_state import raw_key
+    state = {}
+    before = {p: raw_key(state, p, 2) for p in ('raw_delete_', 'raw_type_', 'raw_cat_', 'raw_sub_')}
+    state[before['raw_delete_']] = True
+    reset_raw_editor_state(state)
+    after = {p: raw_key(state, p, 2) for p in before}
+    assert all(before[p] != after[p] for p in before)
+    assert after['raw_delete_'] not in state
+    assert before['raw_delete_'] not in state
