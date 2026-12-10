@@ -55,3 +55,32 @@ def test_no_history_still_renders():
     assert 'אין היסטוריה' in text
     assert ctx['top_merchants'][0]['merchant'] == 'SUPER'
     assert ctx['top_merchants'][0]['amount'] == 1500
+
+
+def test_same_payee_with_different_bank_wording_is_not_new():
+    """Nov 2026: 'הו"ק לגן X לסניף 12-603' was reported as new because
+    earlier months had 'הע. לגן X בסניף 12-603'."""
+    hist = pd.DataFrame([_row(f'{m}-02', 'הע. לגן פפה בסניף 12-603', -4950, 'Kids_Family')
+                         for m in ('2026-08', '2026-09', '2026-10')])
+    cur = pd.DataFrame([_row('2026-11-29', 'הו"ק לגן פפה לסניף 12-603', -4950, 'Kids_Family')])
+    ctx = build_insight_context(cur, hist, '2026-11')
+    assert ctx['new_merchants'] == []
+    assert ctx['recurring_changes'] == []  # same amount, same payee
+
+
+def test_short_names_are_not_merged():
+    from tools.insight_context import _canonical_names
+    names = _canonical_names(pd.Series(['BIT']), pd.Series(['BITCOIN SHOP']))
+    assert names['BIT'] == 'BIT'
+
+
+def test_several_missing_charges_on_one_card_warn_of_missing_file():
+    from tools.insight_context import missing_by_card
+    rows = []
+    for m in ('2026-08', '2026-09', '2026-10'):
+        rows += [dict(_row(f'{m}-10', 'HAREL HEALTH', -168, 'Insurance'), Owner='Reut', Source='Max'),
+                 dict(_row(f'{m}-19', 'GOOGLE ONE', -75, 'Leisure'), Owner='Reut', Source='Max')]
+    cur = pd.DataFrame([dict(_row('2026-11-12', 'SUPER', -300), Owner='Reut', Source='Max')])
+    ctx = build_insight_context(cur, pd.DataFrame(rows), '2026-11')
+    assert missing_by_card(ctx) == [('Reut', 'Max', 2)]
+    assert 'כנראה חסר קובץ' in format_context_he(ctx)
