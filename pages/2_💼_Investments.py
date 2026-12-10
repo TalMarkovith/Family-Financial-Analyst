@@ -40,6 +40,12 @@ T = {
         "t_sum": "📊 סיכום", "t_trade": "📈 תיק מסחר", "t_rows": "🗂️ כל המוצרים", "t_ins": "🛡️ ביטוחים",
         "name": "שם", "balance": "יתרה", "share": "% מהנכסים", "deposit": "הפקדה חודשית",
         "fee": "₪ בשנה", "rate": "% מהיתרה", "count": "מוצרים",
+        "r_title": "תשואות לפי אקסלנס (נכון ל־{as_of})", "r_month": "תשואה חודשית", "r_year": "תשואה שנתית",
+        "r_trailing_12m": "12 חודשים אחרונים", "r_since_inception": "תשואה מצטברת",
+        "r_note": "התשואות כפי שאקסלנס מציגה אותן, בניטרול הפקדות ומשיכות. "
+                  "העמודה 'רווח לא ממומש (%)' בטבלה היא רווח על עלות FIFO, ולא תשואה.",
+        "h_name": "נייר", "h_region": "אזור", "h_qty": "כמות", "h_cost": "עלות FIFO",
+        "h_pnl": "רווח/הפסד לא ממומש", "h_value": "שווי", "h_unrealized": "רווח לא ממומש (%)", "h_weight": "משקל",
     },
     "en": {
         "title": "💼 Investments & Savings", "subtitle": "Pension, provident, study funds and brokerage — read-only",
@@ -53,6 +59,12 @@ T = {
         "t_sum": "📊 Summary", "t_trade": "📈 Brokerage", "t_rows": "🗂️ All products", "t_ins": "🛡️ Insurance",
         "name": "Name", "balance": "Balance", "share": "% of assets", "deposit": "Monthly deposit",
         "fee": "₪ / year", "rate": "% of balance", "count": "Products",
+        "r_title": "Returns per Excellence (as of {as_of})", "r_month": "Monthly", "r_year": "Year to date",
+        "r_trailing_12m": "Last 12 months", "r_since_inception": "Cumulative",
+        "r_note": "Returns as Excellence reports them, net of deposits and withdrawals. "
+                  "The 'Unrealized gain (%)' column is gain on FIFO cost, not a return.",
+        "h_name": "Security", "h_region": "Region", "h_qty": "Qty", "h_cost": "FIFO cost",
+        "h_pnl": "Unrealized P&L", "h_value": "Value", "h_unrealized": "Unrealized gain (%)", "h_weight": "Weight",
     },
 }[L]
 
@@ -60,7 +72,7 @@ st.markdown(
     f"""<style>
     .stApp {{ background: #1f2347; }}
     .main .block-container {{ direction: {_dir}; max-width: 1300px; color: #e8e8f0; }}
-    .stApp h1, .stApp h2, .stApp h3 {{ color: #fff !important; }}
+    .stApp h1, .stApp h2, .stApp h3, .stApp h4 {{ color: #fff !important; }}
     .stApp [data-testid="stCaptionContainer"] p {{ color: #b8bce0 !important; }}
     .stApp [data-baseweb="tab"] p {{ color: #c5c8e6 !important; }}
     .stApp [data-baseweb="tab"][aria-selected="true"] p {{ color: #fff !important; }}
@@ -157,11 +169,21 @@ with tab_sum:
     st.plotly_chart(fig, width="stretch")
 
 with tab_trade:
+    ret = data.get("trading_returns")  # optional: older summaries do not have it
+    if isinstance(ret, dict):
+        st.markdown(f"#### {T['r_title'].format(as_of=ret.get('as_of', ''))}")
+        rc = st.columns(4)
+        for col, key in zip(rc, ("month", "year", "trailing_12m", "since_inception")):
+            v = ret.get(key)
+            col.metric(T[f"r_{key}"], "" if not isinstance(v, (int, float)) else f"{v:.2%}")
+        st.caption(T["r_note"])
     h = pd.DataFrame(data["holdings"])
-    h["return"] = h["pnl"] / h["cost"]
+    h["unrealized"] = h["pnl"] / h["cost"]
     h["weight"] = h["value"] / h["value"].sum()
-    show(h[["name", "region", "qty", "cost", "pnl", "value", "return", "weight"]].sort_values("value", ascending=False),
-         money=("cost", "pnl", "value"), pct=("return", "weight"))
+    cols = {"name": T["h_name"], "region": T["h_region"], "qty": T["h_qty"], "cost": T["h_cost"],
+            "pnl": T["h_pnl"], "value": T["h_value"], "unrealized": T["h_unrealized"], "weight": T["h_weight"]}
+    show(h[list(cols)].sort_values("value", ascending=False).rename(columns=cols),
+         money=(T["h_cost"], T["h_pnl"], T["h_value"]), pct=(T["h_unrealized"], T["h_weight"]))
 
 with tab_rows:
     r = pd.DataFrame(data["rows"])
