@@ -10,6 +10,7 @@ All amounts follow the ledger convention (negative = money out). Spending is
 reported as a positive number with refunds netted, via tools.month_totals.
 """
 import os
+import re
 
 import pandas as pd
 
@@ -38,8 +39,41 @@ def _with_period(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def _merchant(series: pd.Series) -> pd.Series:
-    return series.astype(str).str.strip()
+# Words banks add around the payee: "הע. לגן X בסניף 12-603" and
+# "הו"ק לגן X לסניף 12-603" are the same kindergarten.
+_BANK_WORDS = {'הע', 'העב', 'העברה', 'הוק', 'הו', 'ק', 'לסניף', 'בסניף', 'סניף', 'בעמ', 'בע', 'מ', 'חשבון'}
+_MIN_MATCH_LEN = 5  # a shorter key is too generic to merge on containment
+
+
+def merchant_key(desc) -> str:
+    """Letters-only key with digits, punctuation and bank wording removed."""
+    text = re.sub(r'[\W\d_]+', ' ', str(desc).lower())
+    return ''.join(t for t in text.split() if t not in _BANK_WORDS)
+
+
+def _canonical_names(current: pd.Series, baseline: pd.Series) -> dict:
+    """Map each description to one display name per merchant.
+
+    Two descriptions are the same merchant when one key contains the other
+    (both long enough). The display name is the description as it appears
+    this month when possible, otherwise the latest baseline spelling.
+    """
+    groups = []  # [key, display]
+    mapping = {}
+    for desc in list(baseline.astype(str)) + list(current.astype(str)):
+        if desc in mapping:
+            continue
+        key = merchant_key(desc)
+        match = None
+        if len(key) >= _MIN_MATCH_LEN:
+            match = next((g for g in groups if len(g[0]) >= _MIN_MATCH_LEN and (key in g[0] or g[0] in key)), None)
+        if match is None:
+            match = [key or desc, desc.strip()]
+            groups.append(match)
+        mapping[desc] = match
+    for desc in current.astype(str):  # prefer this month's spelling
+        mapping[desc][1] = desc.strip()
+    return {d: g[1] for d, g in mapping.items()}
 
 
 def _baseline(history: pd.DataFrame, month_year: str):
@@ -60,7 +94,10 @@ def build_insight_context(current_df: pd.DataFrame, history_df: pd.DataFrame, mo
     """Return the computed facts for one month. Pure: no I/O."""
     _, spending, _ = split_month(current_df)
     spending = spending.copy()
-    spending['Merchant'] = _merchant(spending['Description'])
+    base, months = _baseline(history_df, month_year) if month_year else (pd.DataFrame(), [])
+    names = _canonical_names(spending['Description'],
+                             base['Description'] if not base.empty else pd.Series(dtype=str))
+    spending['Merchant'] = spending['Description'].astype(str).map(names)
     total = float(-spending['Amount'].sum())
 
     ctx = {
@@ -97,12 +134,11 @@ def build_insight_context(current_df: pd.DataFrame, history_df: pd.DataFrame, mo
         owners = net_spending_by(spending, 'Owner')
         ctx['by_owner'] = {str(k): round(float(v), 2) for k, v in owners.items() if v > 0}
 
-    base, months = _baseline(history_df, month_year) if month_year else (pd.DataFrame(), [])
     ctx['baseline_months'] = months
     if base.empty:
         return ctx
     base = base.copy()
-    base['Merchant'] = _merchant(base['Description'])
+    base['Merchant'] = base['Description'].astype(str).map(names)
     n = len(months)
 
     # Category vs baseline average
@@ -133,19 +169,34 @@ def build_insight_context(current_df: pd.DataFrame, history_df: pd.DataFrame, mo
     counts = per_month.groupby(level=0).size()
     recurring = counts[counts >= max(2, n)].index
     changes = []
+    last = base_p.sort_values('Date').groupby('Merchant').last()
     for m in recurring:
-        typical = float(-per_month.loc[m].mean())
+        # Median, so one short month (a half-month summer fee) doesn't make a normal month look like a rise.
+        typical = float(-per_month.loc[m].median())
         cur = float(all_cur.get(m, 0.0))
         if typical < 30:
             continue
         if cur == 0:
-            changes.append({'merchant': m, 'typical': round(typical, 2), 'current': 0.0, 'status': 'missing'})
+            # Where it was usually charged, so a missing card file can be spotted.
+            changes.append({'merchant': m, 'typical': round(typical, 2), 'current': 0.0, 'status': 'missing',
+                            'owner': str(last.at[m, 'Owner']) if 'Owner' in last else '',
+                            'source': str(last.at[m, 'Source']) if 'Source' in last else ''})
         # Small absolute floor so subscription price rises (₪50 → ₪70) still show.
         elif abs(cur - typical) >= max(15.0, typical * 0.15):
             changes.append({'merchant': m, 'typical': round(typical, 2), 'current': round(cur, 2),
                             'status': 'up' if cur > typical else 'down'})
     ctx['recurring_changes'] = sorted(changes, key=lambda c: -abs(c['current'] - c['typical']))[:10]
     return ctx
+
+
+def missing_by_card(ctx: dict, min_count: int = 2):
+    """(owner, source, count) for cards where several recurring charges are missing."""
+    counts = {}
+    for r in ctx['recurring_changes']:
+        if r['status'] == 'missing' and r.get('source'):
+            k = (r.get('owner', ''), r['source'])
+            counts[k] = counts.get(k, 0) + 1
+    return [(o, s, c) for (o, s), c in counts.items() if c >= min_count]
 
 
 def format_context_he(ctx: dict) -> str:
@@ -184,6 +235,9 @@ def format_context_he(ctx: dict) -> str:
         out.append("\n**חיובים קבועים שהשתנו:**")
         for r in ctx['recurring_changes']:
             out.append(f"- {r['merchant']}: בדרך כלל ₪{r['typical']:,.0f}, החודש ₪{r['current']:,.0f} ({status[r['status']]})")
+        for owner, source, count in missing_by_card(ctx):
+            out.append(f"⚠️ {count} חיובים קבועים של {owner} ({source}) לא הופיעו החודש. "
+                       f"כנראה חסר קובץ של הכרטיס הזה, וזה לא חיסכון.")
 
     if len(ctx['by_owner']) > 1:
         out.append("\n**הוצאות לפי בעלים:** " + ", ".join(f"{k}: ₪{v:,.0f}" for k, v in ctx['by_owner'].items()))
