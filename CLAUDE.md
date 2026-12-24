@@ -3,7 +3,7 @@
 Streamlit app that turns bank and credit-card exports into expense analysis and insights in Hebrew.
 - `app.py`: file ingestion and the AI analyst.
 - `pages/1_📊_Dashboard.py`: read-only view of expenses.
-- `pages/2_💼_Investments.py`: view of investments. Its edit tab changes only fees and tracks, saved to the investments folder by `tools/investments_editor.py`.
+- `pages/2_💼_Investments.py`: view of investments. Its edit tab changes only fees and tracks (`tools/investments_editor.py`), and its action-items tab edits the questions and reminders for the agent (`tools/action_items.py`). Both save to the investments folder.
 - `tools/`: ingestion, classification and dashboard data helpers.
 
 Run with `python3 -m streamlit run app.py` (configurations in `.claude/launch.json`).
@@ -18,6 +18,7 @@ Investment management for Tal and Reut (pensions, provident and study funds, inv
 | `03_ניתוח/portfolio_data.json` | **Source of truth.** One entry per product: owner, provider, category, track, balance, monthly deposit, fees and as-of date. Also the brokerage holdings and the insurance policies. |
 | `scripts/build_all.py` | Run after editing the JSON. Rebuilds `03_ניתוח/ניתוח תיק משפחתי.xlsx`, `04_דשבורד/dashboard.html` and `03_ניתוח/portfolio_summary.json`. |
 | `03_ניתוח/portfolio_summary.json` | Computed totals. The investments page reads this file. Override its path with `INVESTMENTS_SUMMARY_PATH`. |
+| `03_ניתוח/action_items.json` | Questions and reminders for the agent, and the user's own tasks. Edited in the page's action-items tab; no rebuild needed. |
 | `01_מקורות/` | Raw source documents: advisor reports, Excellence exports, recordings. |
 | `02_תמלולים/` | Meeting transcripts and summaries. Read the latest summary first for current status and open action items. |
 | `README.md` | Folder layout and the update workflow. |

@@ -4,9 +4,9 @@ Investments — the family's long-term savings and brokerage account.
 
 The data lives in a separate project (tal-reut-investment), which owns it and
 builds `portfolio_summary.json` from its own source file. This page only reads
-that summary, and never stores account or ID numbers. The one thing it can change
-is a product's fees and tracks: the edit tab saves them to that project's source
-file through tools/investments_editor.py, and only from this computer.
+that summary, and never stores account or ID numbers. It can change two things in
+that project, and only from this computer: a product's fees and tracks (edit tab,
+tools/investments_editor.py) and the action items (tools/action_items.py).
 
 Location: env var INVESTMENTS_SUMMARY_PATH, else the default path below.
 """
@@ -19,6 +19,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from tools.action_items import KINDS, STATUSES, agent_message, items_path, load_items, save_items
 from tools.investments_editor import EXPOSURES, EditError, load_source, save_product, source_path, track_rows
 
 DEFAULT_PATH = Path.home() / "projects" / "tal-reut-investment" / "03_ניתוח" / "portfolio_summary.json"
@@ -76,6 +77,20 @@ T = {
         "e_track_dup": "אותו מסלול מופיע פעמיים.", "e_track_sum": "המסלולים מסתכמים ביותר מ־100%",
         "e_exposure": "סוג נכס לא מוכר", "e_write": "השמירה לקובץ נכשלה.",
         "e_build": "בניית הדשבורד נכשלה, ולכן השינוי בוטל והנתונים הקודמים הוחזרו.",
+        "t_act": "✅ משימות לארז", "a_open": "פתוחות", "a_urgent": "מתוכן דחופות", "a_sent": "מחכות לתשובה",
+        "a_done": "נסגרו", "a_col_text": "מה לשאול או לזכור", "a_col_topic": "נושא", "a_col_kind": "סוג",
+        "a_col_status": "סטטוס", "a_col_urgent": "דחוף", "a_col_due": "תאריך יעד", "a_col_answer": "תשובה / הערה",
+        "k_question": "שאלה לארז", "k_reminder": "תזכורת לארז", "k_mine": "משימה שלי",
+        "s_open": "פתוח", "s_sent": "נשלח", "s_done": "נסגר",
+        "a_help": "לחיצה כפולה על תא מציגה את הטקסט המלא ופותחת אותו לעריכה. אפשר להוסיף שורה בתחתית הטבלה ולמחוק שורות. השינויים נשמרים רק אחרי לחיצה על שמירה. "
+                  "בלי מספרי חשבון, פוליסה, ת.ז. או טלפון.",
+        "a_saved": "המשימות נשמרו.", "a_msg": "הודעה מוכנה לארז", "a_none": "אין כרגע שאלות או תזכורות פתוחות לארז.",
+        "a_msg_note": "כל השאלות והתזכורות בסטטוס 'פתוח', לפי מה שנשמר. אחרי ששולחים, משנים את הסטטוס ל'נשלח'.",
+        "a_greet": "היי ארז, כמה דברים להשלמה:", "a_h_question": "שאלות:", "a_h_reminder": "תזכורות:",
+        "a_bye": "אשמח לקבל מסמכים בלי ת.ז. ומספרי חשבון ופוליסה. תודה!",
+        "a_source": "לא הצלחתי לקרוא את קובץ המשימות action_items.json.", "a_text": "יש שורה בלי טקסט.",
+        "a_long": "הטקסט ארוך מדי:", "a_choice": "סוג או סטטוס לא מוכרים.", "a_due": "תאריך היעד לא תקין.",
+        "a_number": "יש מספר ארוך שנראה כמו מספר חשבון, פוליסה, ת.ז. או טלפון. מחקו אותו. סכומים כותבים עם פסיקים.",
     },
     "en": {
         "title": "💼 Investments & Savings", "subtitle": "Pension, provident, study funds and brokerage",
@@ -121,6 +136,20 @@ T = {
         "e_track_dup": "The same track appears twice.", "e_track_sum": "Tracks add up to more than 100%",
         "e_exposure": "Unknown asset type", "e_write": "Saving the file failed.",
         "e_build": "The rebuild failed, so the change was undone and the previous data restored.",
+        "t_act": "✅ Action items", "a_open": "Open", "a_urgent": "Of which urgent", "a_sent": "Awaiting answer",
+        "a_done": "Closed", "a_col_text": "What to ask or remember", "a_col_topic": "Topic", "a_col_kind": "Type",
+        "a_col_status": "Status", "a_col_urgent": "Urgent", "a_col_due": "Due", "a_col_answer": "Answer / note",
+        "k_question": "Question for Erez", "k_reminder": "Reminder for Erez", "k_mine": "My task",
+        "s_open": "Open", "s_sent": "Sent", "s_done": "Closed",
+        "a_help": "Double-click a cell to see its full text and edit it. Add a row at the bottom, or delete rows. Changes are kept only after Save. "
+                  "No account, policy, ID or phone numbers.",
+        "a_saved": "Action items saved.", "a_msg": "Message ready for Erez", "a_none": "Nothing open for Erez right now.",
+        "a_msg_note": "Every saved question and reminder with status 'Open'. After sending, set them to 'Sent'.",
+        "a_greet": "Hi Erez, a few things to complete:", "a_h_question": "Questions:", "a_h_reminder": "Reminders:",
+        "a_bye": "Please send documents without ID, account or policy numbers. Thanks!",
+        "a_source": "Could not read action_items.json.", "a_text": "A row has no text.",
+        "a_long": "Text is too long:", "a_choice": "Unknown type or status.", "a_due": "The due date is not valid.",
+        "a_number": "A long number looks like an account, policy, ID or phone number. Remove it. Write amounts with commas.",
     },
 }[L]
 
@@ -181,8 +210,8 @@ k[2].metric(T["k_dep"], shek(tot["deposit"]))
 k[3].metric(T["k_ins"], shek(data["ins_total"]))
 
 st.markdown("---")
-tab_sum, tab_trade, tab_rows, tab_ins, tab_edit = st.tabs(
-    [T["t_sum"], T["t_trade"], T["t_rows"], T["t_ins"], T["t_edit"]])
+tab_sum, tab_trade, tab_rows, tab_ins, tab_act, tab_edit = st.tabs(
+    [T["t_sum"], T["t_trade"], T["t_rows"], T["t_ins"], T["t_act"], T["t_edit"]])
 
 BAR = dict(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
            margin=dict(l=10, r=10, t=40, b=10), showlegend=False,
@@ -358,6 +387,70 @@ def edit_form():
     st.session_state["inv_edit_flash"] = "e_saved"
     st.rerun()
 
+
+def action_items():
+    """Questions and reminders for the agent. Same localhost rule as the edit form."""
+    if st.session_state.pop("inv_items_flash", False):
+        st.success(T["a_saved"])
+        st.toast(T["a_saved"], icon="✅")
+    if st.context.ip_address is not None:
+        st.info(T["e_local"])
+        return
+    src = items_path(path)
+    try:
+        items, version = load_items(src)
+    except EditError as e:
+        st.error(T[e.code])
+        return
+    m = st.columns(4)
+    m[0].metric(T["a_open"], sum(i["status"] == "open" for i in items))
+    m[1].metric(T["a_urgent"], sum(i["status"] == "open" and i["urgent"] for i in items))
+    m[2].metric(T["a_sent"], sum(i["status"] == "sent" for i in items))
+    m[3].metric(T["a_done"], sum(i["status"] == "done" for i in items))
+
+    kinds, statuses = {k: T[f"k_{k}"] for k in KINDS}, {s: T[f"s_{s}"] for s in STATUSES}
+    cols = ["text", "topic", "kind", "status", "urgent", "due", "answer"]
+    frame = pd.DataFrame(items, columns=cols).astype({c: "object" for c in cols})
+    frame["kind"], frame["status"] = frame["kind"].map(kinds), frame["status"].map(statuses)
+    frame["urgent"], frame["due"] = frame["urgent"].astype(bool), pd.to_datetime(frame["due"])
+    with st.form(f"inv_items_{version[:12]}"):
+        st.caption(T["a_help"])
+        edited = st.data_editor(
+            frame, num_rows="dynamic", hide_index=True, width="stretch", height=620,
+            column_order=["status", "urgent", "text", "topic", "kind", "due", "answer"],
+            key=f"items_{L}_{version[:12]}", column_config={
+                "text": st.column_config.TextColumn(T["a_col_text"], max_chars=400, width=400),
+                "topic": st.column_config.TextColumn(T["a_col_topic"], max_chars=60, width=150),
+                "kind": st.column_config.SelectboxColumn(T["a_col_kind"], options=list(kinds.values()),
+                                                         default=kinds["question"], width="small"),
+                "status": st.column_config.SelectboxColumn(T["a_col_status"], options=list(statuses.values()),
+                                                           default=statuses["open"], width="small"),
+                "urgent": st.column_config.CheckboxColumn(T["a_col_urgent"], default=False, width="small"),
+                "due": st.column_config.DateColumn(T["a_col_due"], format="DD/MM/YYYY", width="small"),
+                "answer": st.column_config.TextColumn(T["a_col_answer"], max_chars=600, width="medium")})
+        submitted = st.form_submit_button(T["e_save"], type="primary")
+    if submitted:
+        rows = edited.assign(kind=edited["kind"].map({v: k for k, v in kinds.items()}),
+                             status=edited["status"].map({v: k for k, v in statuses.items()})).to_dict("records")
+        try:
+            if save_items(src, version, rows):
+                st.session_state["inv_items_flash"] = True
+                st.rerun()
+            st.info(T["e_same"])
+        except EditError as e:
+            st.error(f"{T[e.code]} {e.detail}".strip())
+
+    st.markdown(f"#### {T['a_msg']}")
+    msg = agent_message(items, T["a_greet"], {k: T[f"a_h_{k}"] for k in ("question", "reminder")})
+    if not msg:
+        st.caption(T["a_none"])
+        return
+    st.caption(T["a_msg_note"])
+    st.code(f"{msg}\n\n{T['a_bye']}", language=None, wrap_lines=True)
+
+
+with tab_act:
+    action_items()
 
 with tab_edit:
     edit_form()
