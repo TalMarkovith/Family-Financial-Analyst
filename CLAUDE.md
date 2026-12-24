@@ -3,7 +3,7 @@
 Streamlit app that turns bank and credit-card exports into expense analysis and insights in Hebrew.
 - `app.py`: file ingestion and the AI analyst.
 - `pages/1_📊_Dashboard.py`: read-only view of expenses.
-- `pages/2_💼_Investments.py`: read-only view of investments.
+- `pages/2_💼_Investments.py`: view of investments. Its edit tab changes only fees and tracks, saved to the investments folder by `tools/investments_editor.py`.
 - `tools/`: ingestion, classification and dashboard data helpers.
 
 Run with `python3 -m streamlit run app.py` (configurations in `.claude/launch.json`).
@@ -23,7 +23,7 @@ Investment management for Tal and Reut (pensions, provident and study funds, inv
 | `README.md` | Folder layout and the update workflow. |
 
 To update the investments:
-1. Edit `portfolio_data.json` in the investments folder, not this repo.
+1. Edit `portfolio_data.json` in the investments folder, not this repo. Fees and tracks can also be edited in the page's edit tab, which rebuilds on its own.
 2. Run `python3 scripts/build_all.py` from `~/projects/tal-reut-investment`.
 3. The investments page picks up the change within a minute, because the page caches data for 60s.
 
